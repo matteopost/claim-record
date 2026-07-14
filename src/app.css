@@ -1,0 +1,243 @@
+/*
+  Global stylesheet.
+
+  Tailwind provides the utilities, wired to the DESIGN.md tokens in
+  tailwind.config.js. This file holds only what Tailwind cannot express
+  cleanly: the CSS tokens, the base typography rules, and the glass and
+  blur surfaces from DESIGN.md section 5. Nothing else belongs here.
+*/
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+
+/* ---- Design tokens, from DESIGN.md section 17 ---- */
+
+:root {
+  --font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+
+  --font-xs: 11px; --font-sm: 12px; --font-md: 14px; --font-base: 16px;
+  --font-lg: 20px; --font-xl: 28px; --font-2xl: 40px; --font-display: 64px;
+
+  --leading-xs: 1.05; --leading-sm: 1.1; --leading-md: 1.15; --leading-base: 1.2; --leading-reading: 1.35;
+
+  --color-black: #111111; --color-ink: #1C1C1C; --color-ink-muted: #5F5F5F; --color-ink-soft: #8A8A8A;
+  --color-white: #FFFFFF; --color-off-white: #F7F7F4; --color-surface: #F1F1ED; --color-surface-muted: #E6E6E1;
+  --color-border-soft: rgba(17, 17, 17, 0.08); --color-border-medium: rgba(17, 17, 17, 0.14);
+  --color-accent: #F97316; --color-accent-soft: #FFE2C6; --color-success-soft: #DDF4B5; --color-blue-soft: #DDEAF7;
+
+  --tile-unclaimed: #E6E6E1; --tile-pending: #1C1C1C; --tile-recognised: #DDF4B5;
+  --tile-disputed: #F97316; --tile-selected: #F97316;
+
+  --radius-xs: 0px; --radius-sm: 0px; --radius-md: 0px; --radius-lg: 0px; --radius-xl: 0px;
+
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --duration-fast: 120ms; --duration-base: 180ms; --duration-slow: 260ms;
+}
+
+
+/* ---- Base rules, from DESIGN.md section 3 and 4 ----
+   Inter everywhere, no letter spacing anywhere, tight leading,
+   warm off-white background. Never override these with tracking. */
+
+@layer base {
+  body {
+    font-family: var(--font-family);
+    letter-spacing: 0;
+    line-height: var(--leading-base);
+    background: var(--color-off-white);
+    color: var(--color-ink);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  * {
+    letter-spacing: 0;
+  }
+
+  :focus-visible {
+    outline: 2px solid rgba(17, 17, 17, 0.32);
+    outline-offset: 3px;
+  }
+
+  /* Anything the person can act on shows the pointer cursor on hover. */
+  button:not(:disabled),
+  a,
+  summary,
+  label[for],
+  [role="button"],
+  [role="listitem"] {
+    cursor: pointer;
+  }
+}
+
+
+/* ---- Glass surfaces, from DESIGN.md section 5 ----
+   Kept as raw CSS because Tailwind cannot express backdrop-filter
+   combinations cleanly. Soft and atmospheric, never glossy. */
+
+.glass {
+  background: rgba(255, 255, 255, 0.46);
+  backdrop-filter: blur(28px) saturate(120%);
+  -webkit-backdrop-filter: blur(28px) saturate(120%);
+  border: 1px solid rgba(255, 255, 255, 0.42);
+  box-shadow: 0 16px 40px rgba(17, 17, 17, 0.06);
+}
+
+.glass-strong {
+  background: rgba(255, 255, 255, 0.62);
+  backdrop-filter: blur(40px) saturate(130%);
+  -webkit-backdrop-filter: blur(40px) saturate(130%);
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  box-shadow: 0 20px 60px rgba(17, 17, 17, 0.08);
+}
+
+.card-glass {
+  border-radius: var(--radius-lg);
+  padding: 20px;
+  background: rgba(255, 255, 255, 0.52);
+  backdrop-filter: blur(32px) saturate(120%);
+  -webkit-backdrop-filter: blur(32px) saturate(120%);
+  border: 1px solid rgba(255, 255, 255, 0.46);
+  box-shadow: 0 12px 36px rgba(17, 17, 17, 0.06);
+}
+
+/* Solid fallback where backdrop-filter is unavailable, DESIGN.md 15.4 */
+@supports not ((backdrop-filter: blur(20px)) or (-webkit-backdrop-filter: blur(20px))) {
+  .glass, .glass-strong, .card-glass {
+    background: rgba(255, 255, 255, 0.92);
+  }
+}
+
+
+/* ---- Text styles, from DESIGN.md section 3.5 ---- */
+
+.text-display { font-size: var(--font-display); line-height: var(--leading-xs); font-weight: 600; }
+.text-title   { font-size: var(--font-xl); line-height: var(--leading-sm); font-weight: 500; }
+.text-heading { font-size: var(--font-lg); line-height: var(--leading-sm); font-weight: 500; }
+.text-body    { font-size: var(--font-base); line-height: var(--leading-reading); font-weight: 400; }
+.text-caption { font-size: var(--font-sm); line-height: var(--leading-base); font-weight: 400; }
+.text-meta    { font-size: var(--font-xs); line-height: var(--leading-sm); font-weight: 500; }
+
+
+/* ---- Buttons, from DESIGN.md section 8 ---- */
+
+.button-primary {
+  height: 44px; padding: 0 18px; border-radius: var(--radius-sm);
+  border: 1px solid var(--color-black); background: var(--color-black);
+  color: var(--color-white); font-size: var(--font-md); line-height: 1;
+  font-weight: 500;
+  transition: background-color var(--duration-base) var(--ease-standard), transform var(--duration-fast) var(--ease-standard);
+}
+.button-primary:hover { background: #2A2A2A; border-color: #2A2A2A; }
+.button-primary:active { transform: scale(0.98); }
+
+.button-secondary {
+  height: 44px; padding: 0 18px; border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border-medium); background: rgba(255, 255, 255, 0.48);
+  color: var(--color-ink); font-size: var(--font-md); line-height: 1; font-weight: 500;
+  backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px);
+  transition: background-color var(--duration-base) var(--ease-standard), transform var(--duration-fast) var(--ease-standard);
+}
+.button-secondary:hover { background: rgba(255, 255, 255, 0.72); }
+.button-secondary:active { transform: scale(0.98); }
+
+.button-text {
+  border: 0; background: transparent; color: var(--color-ink);
+  font-size: var(--font-md); font-weight: 500; padding: 0;
+}
+.button-text:hover { color: var(--color-ink-muted); }
+
+button:disabled { opacity: 0.38; pointer-events: none; }
+
+
+/* ---- Inputs, from DESIGN.md section 13 ---- */
+
+.input {
+  height: 44px; width: 100%; border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border-soft); background: rgba(255, 255, 255, 0.5);
+  padding: 0 14px; font-size: var(--font-md); color: var(--color-ink);
+  backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px);
+}
+.input:focus { outline: 2px solid rgba(17, 17, 17, 0.18); outline-offset: 2px; }
+
+.label {
+  font-size: var(--font-sm); line-height: var(--leading-base);
+  color: var(--color-ink-muted); margin-bottom: 8px; display: block;
+}
+
+
+/* ---- Editorial minimal system ----
+   A quieter, more editorial layer on top of DESIGN.md: small quiet
+   metadata labels, thin structural rules, and flat panels instead of
+   heavy glass. Black and white, lots of air. Inter only, sentence case
+   only, letter-spacing 0 everywhere — never all caps, never monospace. */
+
+/* Small quiet metadata label, e.g. section markers and counters. */
+.eyebrow {
+  font-size: var(--font-sm);
+  line-height: var(--leading-base);
+  font-weight: 500;
+  color: var(--color-ink-soft);
+}
+.eyebrow--ink { color: var(--color-ink); }
+.eyebrow--accent { color: var(--color-accent); }
+
+/* A thin full-width structural divider. */
+.rule {
+  height: 1px;
+  width: 100%;
+  background: var(--color-border-soft);
+  border: 0;
+}
+
+/* A divider that opens with a short bold black segment, the editorial motif. */
+.rule-mark {
+  position: relative;
+  height: 1px;
+  width: 100%;
+  background: var(--color-border-soft);
+  border: 0;
+}
+.rule-mark::before {
+  content: '';
+  position: absolute;
+  left: 0; top: -1px;
+  width: 34px; height: 3px;
+  background: var(--color-black);
+}
+
+/* A flat panel: no blur, no shadow — just a quiet surface and a hairline. */
+.panel {
+  background: rgba(255, 255, 255, 0.55);
+  border: 1px solid var(--color-border-soft);
+  border-radius: var(--radius-md);
+}
+
+/* An editorial section separated by rules rather than boxed in a card. */
+.section-rule {
+  border-top: 1px solid var(--color-border-soft);
+}
+
+/* Compact, flat toolbar button — quieter than .button-secondary, no blur,
+   for the dense observer action row. */
+.btn-min {
+  height: 34px; padding: 0 12px; border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border-medium); background: transparent;
+  color: var(--color-ink); font-size: var(--font-sm); font-weight: 500; line-height: 1;
+  display: inline-flex; align-items: center; gap: 6px;
+  transition: background-color var(--duration-base) var(--ease-standard), transform var(--duration-fast) var(--ease-standard);
+}
+.btn-min:hover { background: rgba(17, 17, 17, 0.04); }
+.btn-min:active { transform: scale(0.98); }
+.btn-min--dark { background: var(--color-black); border-color: var(--color-black); color: var(--color-white); }
+.btn-min--dark:hover { background: #2A2A2A; }
+
+/* A small quiet text link, used for the export row in the observer toolbar. */
+.link-min {
+  font-size: var(--font-sm); font-weight: 500;
+  color: var(--color-ink-muted);
+  padding: 4px 3px; line-height: 1;
+  transition: color var(--duration-base) var(--ease-standard);
+}
+.link-min:hover { color: var(--color-ink); }
