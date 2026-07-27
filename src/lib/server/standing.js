@@ -86,18 +86,17 @@ export function borderingClaimants(claim, allClaims) {
 }
 
 
-// Eligible voters for a CONFLICT: the distinct claimants bordering ANY
-// of the conflicting claims, with the parties to the conflict excluded.
-// This is spec step 2.1: "the parties to the conflict are excluded and
-// only surrounding neighbours vote".
-export function conflictEligibleVoters(conflictClaims, allClaims) {
+// Eligible voters for a CONFLICT: the distinct claimants bordering the
+// DISPUTED TILES — only the overlap, never the parties' whole properties —
+// with the parties to the conflict excluded. This is spec step 2.1: "the
+// parties to the conflict are excluded and only surrounding neighbours
+// vote".
+export function conflictEligibleVoters(disputedTiles, conflictClaims, allClaims) {
 
   // The parties: everyone who holds one of the competing claims.
   const partyIds = new Set(conflictClaims.map((claim) => claim.claimantId));
 
-  // The union of all tiles under dispute.
-  const allConflictTiles = conflictClaims.flatMap((claim) => claim.tiles);
-  const border = computeBorder(allConflictTiles);
+  const border = computeBorder(disputedTiles);
 
   const voterIds = new Set();
 
@@ -115,4 +114,14 @@ export function conflictEligibleVoters(conflictClaims, allClaims) {
   }
 
   return voterIds;
+}
+
+
+// The tiles a conflict is actually about. Newer conflicts carry them
+// explicitly (the overlap only); older records fall back to the union of
+// the parties' tiles.
+export function conflictTilesOf(conflict, conflictClaims) {
+  return conflict.tiles && conflict.tiles.length > 0
+    ? conflict.tiles
+    : [...new Set(conflictClaims.flatMap((claim) => claim.tiles))];
 }

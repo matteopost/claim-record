@@ -35,6 +35,11 @@
   // Null or empty means no focus — everything renders normally.
   export let focusTiles = null;
 
+  // Tiles this person is being asked to VOTE on (confirmation votes).
+  // They render blue, so an open ballot reads differently from a claimed
+  // space (black), a dispute (orange), or an assigned one (green).
+  export let voteTiles = [];
+
   // Whether taps fire 'tiletap': for composing, or for inspecting.
   export let selectable = false;
   export let inspectable = false;
@@ -60,6 +65,8 @@
   };
   const ACCENT = 0xF97316;
   const DISPUTE = 0xF97316;
+  const VOTING = 0x5388D2;      // a space awaiting this person's ballot
+  const VOTING_LIFT = 0x2E66B8; // its lift when highlighted
   const NEUTRAL = 0xE6E6E1;
   const EDGE_SOFT = 0x8f8f8a;
   const FOCUS_DIM = 0xDFDFDA; // everything outside the focus fades to this
@@ -77,6 +84,13 @@
   // The fill colour of a tile, honouring the colour mode and lift.
   function colourForTile(tileId, isLifted) {
     const state = tileStates[tileId] || 'unclaimed';
+
+    // A space awaiting this person's vote is blue — unless it is in
+    // dispute, which always stays orange.
+    if (colorMode === 'state' && voteTiles.includes(tileId)
+        && state !== 'in-conflict' && state !== 'flagged') {
+      return isLifted ? VOTING_LIFT : VOTING;
+    }
 
     if (colorMode === 'claimant') {
       if (state === 'in-conflict' || state === 'flagged') return DISPUTE;
@@ -242,20 +256,44 @@
       const lifted = selected.has(tile.id) || highlighted.has(tile.id);
 
       if (focused && !focused.has(tile.id)) {
-        mesh.material.color.setHex(FOCUS_DIM);
+        // Everything outside the focus becomes GLASS: nearly transparent,
+        // not writing depth, drawn after the solid tiles — so the focused
+        // tiles show through it like a window, whatever the angle.
+        mesh.material.color.setHex(colourForTile(tile.id, false));
+        if (!mesh.material.transparent) {
+          mesh.material.transparent = true;
+          mesh.material.needsUpdate = true;
+        }
+        mesh.material.opacity = 0.15;
+        mesh.material.depthWrite = false;
+        mesh.renderOrder = 2;
         edges.material.color.setHex(EDGE_SOFT);
-        edges.material.opacity = 0.35;
+        edges.material.opacity = 0.05;
+        edges.renderOrder = 2;
         mesh.material.emissive.setHex(0x000000);
         mesh.material.emissiveIntensity = 0;
         continue;
       }
 
+      // Solid: the tile's own colour — for a focused person, their
+      // assigned colour — rendered opaque in the normal pass.
+      if (mesh.material.transparent) {
+        mesh.material.transparent = false;
+        mesh.material.needsUpdate = true;
+      }
+      mesh.material.opacity = 1;
+      mesh.material.depthWrite = true;
+      mesh.renderOrder = 0;
+      edges.renderOrder = 0;
       mesh.material.color.setHex(colourForTile(tile.id, lifted || Boolean(focused)));
 
       if (lifted) {
-        edges.material.color.setHex(ACCENT);
+        const liftHex = voteTiles.includes(tile.id)
+          && (tileStates[tile.id] !== 'in-conflict' && tileStates[tile.id] !== 'flagged')
+          ? VOTING : ACCENT;
+        edges.material.color.setHex(liftHex);
         edges.material.opacity = 1;
-        mesh.material.emissive.setHex(ACCENT);
+        mesh.material.emissive.setHex(liftHex);
         mesh.material.emissiveIntensity = selected.has(tile.id) ? 0.42 : 0.3;
       } else {
         edges.material.color.setHex(EDGE_SOFT);
@@ -280,7 +318,7 @@
       .filter(Boolean);
   }
 
-  $: tileStates, colorMode, tileOwner, participantColors, selectedTiles, highlightTiles, focusTiles, repaintTiles();
+  $: tileStates, colorMode, tileOwner, participantColors, selectedTiles, highlightTiles, focusTiles, voteTiles, repaintTiles();
 </script>
 
 

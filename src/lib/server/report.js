@@ -61,6 +61,12 @@ export function buildReport(log) {
 
   const recurringConflictEvents = contests.filter((event) => event.data.recurringConflict);
 
+  // The matrícula opened for each recognised claim, keyed by claim id.
+  const matriculas = {};
+  for (const event of events) {
+    if (event.type === 'MATRICULA') matriculas[event.data.claimId] = event.data;
+  }
+
 
   // ---- Per claim records ----
   // A claim can close more than once (recognised, then contested and
@@ -171,7 +177,9 @@ export function buildReport(log) {
       scrutiny: record.scrutiny,
       secondsToClosure: secondsToClosure,
       finalState: record.outcome,
-      smallGroupFlag: record.smallGroupFlag
+      smallGroupFlag: record.smallGroupFlag,
+      // The property's registration number, present once its title was recognised.
+      matricula: matriculas[claim.claimId] || null
     });
   }
 
@@ -219,7 +227,10 @@ export function buildReport(log) {
 
   // ---- Design behaviour measures, the findings ----
 
-  const whiteVoteCount = votes.filter((vote) => vote.value === 'white').length;
+  // Blank votes: claim ballots carry one value per tile, disputes one value.
+  const whiteVoteCount = votes.reduce((count, vote) => vote.values
+    ? count + Object.values(vote.values).filter((v) => v === 'white').length
+    : count + (vote.value === 'white' ? 1 : 0), 0);
 
   const designBehaviour = {
 
@@ -256,9 +267,11 @@ export function buildReport(log) {
     name: info.name,
     claimsMade: Object.values(claims).filter((claim) => claim.claimantId === participantId).length,
     votesCast: votes.filter((vote) => vote.voterId === participantId).length,
-    abstentions: votes.filter(
-      (vote) => vote.voterId === participantId && vote.value === 'white'
-    ).length,
+    abstentions: votes.reduce((count, vote) => {
+      if (vote.voterId !== participantId) return count;
+      if (vote.values) return count + Object.values(vote.values).filter((v) => v === 'white').length;
+      return count + (vote.value === 'white' ? 1 : 0);
+    }, 0),
     ownClaimsRecognised: perClaim.filter(
       (record) => record.claimantLocalId === participantId && record.outcome === 'recognised'
     ).length
@@ -342,7 +355,8 @@ export function buildReportCsv(report) {
     'claimId', 'claimantLocalId', 'claimantName', 'tiles', 'tileCount',
     'possibleBorderTiles', 'borderingClaimants', 'tallies', 'outcome',
     'contested', 'wentToConflict', 'strength', 'scrutiny',
-    'secondsToClosure', 'finalState', 'smallGroupFlag'
+    'secondsToClosure', 'finalState', 'smallGroupFlag',
+    'matricula', 'matriculaDate'
   ];
 
   const rows = report.perClaim.map((record) => [
@@ -361,7 +375,9 @@ export function buildReportCsv(report) {
     record.scrutiny === null ? '' : round3(record.scrutiny),
     valueOrEmpty(record.secondsToClosure),
     record.finalState,
-    record.smallGroupFlag
+    record.smallGroupFlag,
+    record.matricula ? record.matricula.number : '',
+    record.matricula ? record.matricula.date : ''
   ]);
 
   return [header.join(','), ...rows.map((row) => row.join(','))].join('\n');
@@ -623,7 +639,9 @@ function buildDisputeRounds(events, participants, claims) {
     const byCreation = [...d.claimIds].sort((a, b) => (claimSeq[a] || 0) - (claimSeq[b] || 0));
     const contesterClaimId = contest ? contest.data.byClaimId : byCreation[byCreation.length - 1];
 
-    const tiles = [...new Set(d.claimIds.flatMap((id) => (claims[id] || { tiles: [] }).tiles))];
+    const tiles = d.tiles && d.tiles.length > 0
+      ? d.tiles
+      : [...new Set(d.claimIds.flatMap((id) => (claims[id] || { tiles: [] }).tiles))];
 
     const voters = [...new Set(events
       .filter((event) => event.type === 'VOTE'

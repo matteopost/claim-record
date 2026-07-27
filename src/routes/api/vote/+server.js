@@ -9,7 +9,7 @@ export async function POST({ request }) {
 
   const body = await request.json();
 
-  const result = castVote(body.participantId, body.targetType, body.targetId, body.value);
+  const result = castVote(body.participantId, body.targetType, body.targetId, body.value, body.values);
 
   if (result.error) {
     return json({ error: result.error }, { status: 400 });

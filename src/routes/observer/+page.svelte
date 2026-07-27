@@ -184,15 +184,17 @@
     ? Object.fromEntries(snapshot.participants.map((p) => [p.id, p.color]))
     : {};
 
-  // Which person currently holds each tile. A tile held by a live claim
-  // (pending or recognised) takes that person's colour on the map.
-  // Contested tiles are left out here: the map draws them orange.
+  // Which person currently holds each tile. A tile held by a LIVE claim —
+  // pending, recognised, or in a dispute — takes that person's colour on
+  // the map. A disputed person keeps the colour of their uncontested
+  // tiles; only the CONTESTED tiles themselves draw orange, because the
+  // in-conflict tile state wins over the owner colour.
   $: tileOwner = (() => {
     const owner = {};
     if (!snapshot) return owner;
 
     for (const claim of snapshot.claims) {
-      if (claim.status === 'pending' || claim.status === 'recognised') {
+      if (['pending', 'recognised', 'in-conflict'].includes(claim.status)) {
         for (const tileId of claim.tiles) {
           owner[tileId] = claim.claimantId;
         }
@@ -254,9 +256,17 @@
     return c ? c.tiles : [];
   }
 
-  // Every tile pulled into a conflict, across all its claims.
+  // The tiles a conflict is about: ONLY the contested overlap. Older
+  // records without the field fall back to the union of the claims.
   function tilesOfConflict(conflict) {
-    return [...new Set(conflict.claimIds.flatMap((id) => tilesOfClaimId(id)))];
+    return conflict.tiles && conflict.tiles.length > 0
+      ? conflict.tiles
+      : [...new Set(conflict.claimIds.flatMap((id) => tilesOfClaimId(id)))];
+  }
+
+  // Dates read day/month/year everywhere in the interface.
+  function dmy(isoDate) {
+    return isoDate ? isoDate.slice(8, 10) + '/' + isoDate.slice(5, 7) + '/' + isoDate.slice(0, 4) : '';
   }
 
   function conflictPartiesLabel(conflictId, joiner = ' and ') {
@@ -326,6 +336,7 @@
     'COMPUTE': 'Outcome',
     'STATE': 'Tiles',
     'CONTEST': 'Dispute',
+    'MATRICULA': 'Registry',
     'EXPORT': 'Export'
   };
 
@@ -390,6 +401,10 @@
     if (event.type === 'CONTEST') {
       return ownerNameOfClaim(d.byClaimId) + ' contested '
         + ownerNameOfClaim(d.challengedClaimId) + '’s recognised claim';
+    }
+
+    if (event.type === 'MATRICULA') {
+      return 'Matrícula ' + d.number + ' opened for ' + d.holder + ' · ' + d.units.join(' ') + ' · ' + dmy(d.date);
     }
 
     if (event.type === 'EXPORT') {
@@ -566,6 +581,9 @@
                   {claim.status}{claim.contested && claim.status === 'recognised' ? ', contested' : ''} · {claim.tiles.join(' ')}
                 </p>
                 <p class="text-meta text-ink-muted mt-0.5">{claimTallyText(claim)}</p>
+                {#if claim.matricula}
+                  <p class="text-meta text-ink mt-0.5 tabular-nums">Matrícula {claim.matricula.number} · {dmy(claim.matricula.date)}</p>
+                {/if}
               </div>
             {/each}
 
@@ -595,13 +613,15 @@
             <p class="text-caption text-ink-muted mt-2.5">Nobody has joined yet.</p>
           {/if}
           {#each snapshot.participants as person}
-            <div class="flex justify-between items-center py-2 border-b border-black/5 last:border-0 -mx-1.5 px-1.5 hover:bg-black/[0.03] transition-base"
+            <div class="flex justify-between items-center gap-2 py-2 border-b border-black/5 last:border-0 -mx-1.5 px-1.5 hover:bg-black/[0.03] transition-base {person.online ? '' : 'opacity-45'}"
               on:mouseenter={() => focusPerson(person.id)} on:mouseleave={clearFocus} role="listitem">
-              <span class="text-caption text-ink flex items-center gap-2">
+              <span class="text-caption text-ink flex items-center gap-2 min-w-0">
                 <span class="w-2.5 h-2.5 rounded-full inline-block shrink-0" style="background: {person.color};"></span>
-                {person.name}
+                <span class="truncate">{person.name}</span>
+                <span class="w-1.5 h-1.5 rounded-full inline-block shrink-0 {person.online ? 'bg-[#4FAD6E]' : 'bg-ink-soft/40'}"
+                  title={person.online ? 'Connected' : 'Offline'}></span>
               </span>
-              <span class="eyebrow tabular-nums">
+              <span class="eyebrow tabular-nums shrink-0">
                 {plural(person.claimsMade, 'claim')} · {plural(tilesOfPerson(person.id).length, 'tile')}
               </span>
             </div>
@@ -830,7 +850,7 @@
             <thead class="sticky top-0 bg-off-white">
               <tr class="text-left border-b border-black/10">
                 <th class="py-2.5 pr-4 font-normal"><span class="eyebrow">Person</span></th>
-                <th class="py-2.5 pr-4 font-normal"><span class="eyebrow">Joined as</span></th>
+                <th class="py-2.5 pr-4 font-normal"><span class="eyebrow">Connection</span></th>
                 <th class="py-2.5 pr-4 font-normal"><span class="eyebrow">Claims made</span></th>
                 <th class="py-2.5 pr-4 font-normal"><span class="eyebrow">Tiles held</span></th>
                 <th class="py-2.5 pr-4 font-normal"><span class="eyebrow">Which tiles</span></th>
@@ -838,14 +858,19 @@
             </thead>
             <tbody>
               {#each snapshot.participants as person}
-                <tr class="border-b border-black/5 text-ink">
+                <tr class="border-b border-black/5 text-ink {person.online ? '' : 'opacity-45'}">
                   <td class="py-2.5 pr-4">
                     <span class="inline-flex items-center gap-2">
                       <span class="w-2.5 h-2.5 rounded-full inline-block shrink-0" style="background: {person.color};"></span>
                       {person.name}
                     </span>
                   </td>
-                  <td class="py-2.5 pr-4 tabular-nums text-ink-muted">{person.id}</td>
+                  <td class="py-2.5 pr-4">
+                    <span class="inline-flex items-center gap-2">
+                      <span class="w-2 h-2 rounded-full inline-block shrink-0 {person.online ? 'bg-[#4FAD6E]' : 'bg-ink-soft/40'}"></span>
+                      {person.online ? 'Connected' : 'Offline'}
+                    </span>
+                  </td>
                   <td class="py-2.5 pr-4 tabular-nums">{person.claimsMade}</td>
                   <td class="py-2.5 pr-4 tabular-nums">{tilesOfPerson(person.id).length}</td>
                   <td class="py-2.5 pr-4 tabular-nums">{tilesOfPerson(person.id).join(' ') || '—'}</td>
@@ -955,6 +980,7 @@
                 <th class="py-2.5 pr-4 font-normal"><span class="eyebrow">Claimant</span></th>
                 <th class="py-2.5 pr-4 font-normal"><span class="eyebrow">Tiles</span></th>
                 <th class="py-2.5 pr-4 font-normal"><span class="eyebrow">State</span></th>
+                <th class="py-2.5 pr-4 font-normal"><span class="eyebrow">Matrícula</span></th>
                 <th class="py-2.5 pr-4 font-normal"><span class="eyebrow">Votes</span></th>
                 <th class="py-2.5 pr-4 font-normal"><span class="eyebrow">Strength σ</span></th>
                 <th class="py-2.5 pr-4 font-normal"><span class="eyebrow">Scrutiny ρ</span></th>
@@ -973,6 +999,7 @@
                   </td>
                   <td class="py-2.5 pr-4 tabular-nums">{claim.tiles.join(' ')}</td>
                   <td class="py-2.5 pr-4">{claim.status}{claim.contested && claim.status === 'recognised' ? ' (contested)' : ''}</td>
+                  <td class="py-2.5 pr-4 tabular-nums whitespace-nowrap {claim.matricula ? 'text-ink' : 'text-ink-soft'}">{claim.matricula ? claim.matricula.number : '—'}</td>
                   <td class="py-2.5 pr-4 text-ink-muted">{claimTallyText(claim)}</td>
                   <td class="py-2.5 pr-4 tabular-nums">{shortNumber(claim.strength)}</td>
                   <td class="py-2.5 pr-4 tabular-nums">{shortNumber(claim.scrutiny)}</td>

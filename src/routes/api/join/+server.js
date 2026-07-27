@@ -15,5 +15,5 @@ export async function POST({ request }) {
     return json({ error: result.error }, { status: 400 });
   }
 
-  return json({ participant: result.participant });
+  return json({ participant: result.participant, reconnected: result.reconnected });
 }

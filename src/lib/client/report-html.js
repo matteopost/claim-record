@@ -5,6 +5,12 @@
 // appendix. The look follows DESIGN.md: Inter, off white, quiet cards,
 // black and white with the single orange accent.
 
+// Dates read day/month/year in the report body. (File names keep
+// year-month-day so they sort.)
+function dmy(isoDate) {
+  return isoDate ? String(isoDate).slice(8, 10) + '/' + String(isoDate).slice(5, 7) + '/' + String(isoDate).slice(0, 4) : '';
+}
+
 const ANGLE_ORDER = [
   'top',
   'front', 'front-right', 'right',
@@ -61,7 +67,7 @@ export function buildReportHtml(report, narrative, narrativeSource, images) {
 
   <h1>Community claim record — session report</h1>
   <p class="meta">
-    Session ${escapeHtml(header.sessionId)} · ${escapeHtml(header.date)} ·
+    Session ${escapeHtml(header.sessionId)} · ${dmy(header.date)} ·
     ${header.participantCount} participants · ${header.durationMinutes} minutes<br/>
     Start ${escapeHtml(header.startedAt)} · end ${escapeHtml(header.endedAt)}
   </p>
@@ -78,6 +84,14 @@ export function buildReportHtml(report, narrative, narrativeSource, images) {
   ${stateBlock('Start — the empty block', images.start)}
   ${stateBlock('Claimed — every claim, with disputes in orange', images.claimed)}
   ${stateBlock('Results — the final record', images.results)}
+
+  <h2>Registry — opened matrículas</h2>
+  <p class="meta">
+    Each recognised property is given a matrícula, modelled on the Brazilian
+    Código Nacional de Matrícula (ONR / CNJ): a permanent registration number,
+    with the date it was registered and its location. Simulated — no legal force.
+  </p>
+  ${registryTable(report)}
 
   <h2>Claims</h2>
   ${claimsTable(report)}
@@ -147,6 +161,31 @@ function stateBlock(title, angleImages) {
   return `
     <h3>${escapeHtml(title)}</h3>
     <div class="angles">${figures}</div>`;
+}
+
+
+function registryTable(report) {
+
+  const registered = report.perClaim
+    .filter((claim) => claim.matricula)
+    .sort((a, b) => a.matricula.number.localeCompare(b.matricula.number));
+
+  if (registered.length === 0) {
+    return '<p class="meta">No property was recognised, so no matrícula was opened.</p>';
+  }
+
+  const rows = registered.map((claim) => `
+    <tr>
+      <td><strong>${escapeHtml(claim.matricula.number)}</strong></td>
+      <td>${escapeHtml(claim.matricula.holder || claim.claimantName || '')}</td>
+      <td>${escapeHtml(claim.matricula.block || '')} · unit${(claim.matricula.units || []).length > 1 ? 's' : ''} ${escapeHtml((claim.matricula.units || []).join(' '))}</td>
+      <td>${dmy(claim.matricula.date)}</td>
+    </tr>`).join('');
+
+  return `<table>
+    <thead><tr><th>matrícula</th><th>holder</th><th>location</th><th>registered</th></tr></thead>
+    <tbody>${rows}</tbody>
+  </table>`;
 }
 
 
@@ -251,11 +290,23 @@ function confirmationRoundsTable(report) {
   const rounds = report.confirmationRounds || [];
   if (rounds.length === 0) return '<p class="meta">No confirmation votes closed in this session.</p>';
 
+  // Ballots are per tile: show each tile's own tallies and outcome.
+  const perTileCell = (r) => {
+    const perTile = r.tallies && r.tallies.perTile;
+    if (!perTile) return escapeHtml(r.tiles.join(' '));
+    return r.tiles.map((tileId) => {
+      const t = perTile[tileId];
+      if (!t) return escapeHtml(tileId);
+      return `<strong>${escapeHtml(tileId)}</strong> ${t.true}–${t.false}–${t.white}`
+        + ` <span class="pill ${outcomeClass(t.outcome)}">${escapeHtml(outcomeShort(t.outcome, false))}</span>`;
+    }).join('<br/>');
+  };
+
   const rows = rounds.map((r) => `
     <tr>
       <td>${r.round}</td>
       <td>${escapeHtml(r.claimant || '?')} <span class="meta">${escapeHtml(r.claimId)}</span></td>
-      <td>${escapeHtml(r.tiles.join(' '))}</td>
+      <td>${perTileCell(r)}</td>
       <td>${escapeHtml(String(r.borderingClaimants ?? '-'))}</td>
       <td>${escapeHtml(r.voters.join(', '))}</td>
       <td>${r.tallies.true}</td>
@@ -268,7 +319,7 @@ function confirmationRoundsTable(report) {
 
   return `<table>
     <thead><tr>
-      <th>round</th><th>claim</th><th>tiles</th><th>neighbours N</th>
+      <th>round</th><th>claim</th><th>per tile: confirm–deny–blank</th><th>neighbours N</th>
       <th>who voted</th><th>confirm</th><th>deny</th><th>blank</th>
       <th>outcome</th><th>strength σ</th>
     </tr></thead>

@@ -153,6 +153,48 @@ def build_block(block_id, block_name, path):
             })
             t['tid'] = letter[b] + str(seq)
 
+    # ---- Physical touch graph: which tiles actually touch ----
+    # Two tiles of the SAME solid touch when they share the vertices of a
+    # cut plane (Blender split floors and units from one parent solid, so
+    # the shared plane's vertices are bit-identical). Tiles of DIFFERENT
+    # solids touch when their footprint hulls are within a few centimetres
+    # (a party wall) and their heights overlap — in an informal settlement
+    # the model cannot know whether two touching structures are one home,
+    # so touching is what "connected" honestly means.
+    vset = {}
+    tile_hull = {}
+    tile_yr = {}
+    for name, t in tiles_raw.items():
+        vset[name] = {tuple(round(c, 3) for c in verts[i]) for i in t['vidx']}
+        pts = [(round(verts[i][0], 4), round(verts[i][2], 4)) for i in t['vidx']]
+        tile_hull[name] = convex_hull(pts)
+        ys = [verts[i][1] for i in t['vidx']]
+        tile_yr[name] = (min(ys), max(ys))
+
+    def hull_gap(n1, n2):
+        h1, h2 = tile_hull[n1], tile_hull[n2]
+        best = float('inf')
+        for i in range(len(h1)):
+            for j in range(len(h2)):
+                best = min(best, seg_dist(h1[i], h1[(i+1) % len(h1)], h2[j], h2[(j+1) % len(h2)]))
+        return best
+
+    def tiles_touch(n1, n2):
+        if len(vset[n1] & vset[n2]) >= 3:
+            return True                       # same solid, shared cut plane
+        y1, y2 = tile_yr[n1], tile_yr[n2]
+        if min(y1[1], y2[1]) - max(y1[0], y2[0]) < 0.3:
+            return False                      # no real height overlap
+        return hull_gap(n1, n2) <= 0.10       # party-wall contact
+
+    names_all = sorted(tiles_raw)
+    touch = defaultdict(set)
+    for i in range(len(names_all)):
+        for j in range(i + 1, len(names_all)):
+            if tiles_touch(names_all[i], names_all[j]):
+                touch[names_all[i]].add(names_all[j])
+                touch[names_all[j]].add(names_all[i])
+
     # ---- Adjacency: within buildings (geometric touch, raw metres) ----
     def overlap(a0, a1, b0, b1): return min(a1, b1) - max(a0, b0)
     def touching(bb1, bb2):
@@ -169,9 +211,9 @@ def build_block(block_id, block_name, path):
         names = by_building[b]
         for i in range(len(names)):
             for j in range(i + 1, len(names)):
-                t1, t2 = tiles_raw[names[i]], tiles_raw[names[j]]
-                if touching(t1['bbox'], t2['bbox']):
-                    adj[t1['tid']].add(t2['tid']); adj[t2['tid']].add(t1['tid'])
+                if names[j] in touch[names[i]]:
+                    adj[tiles_raw[names[i]]['tid']].add(tiles_raw[names[j]]['tid'])
+                    adj[tiles_raw[names[j]]['tid']].add(tiles_raw[names[i]]['tid'])
 
     # ---- Adjacency: across buildings (footprint hull distance) ----
     hulls = {}
@@ -211,6 +253,9 @@ def build_block(block_id, block_name, path):
                     adj[tiles_raw[n2]['tid']].add(tiles_raw[n1]['tid'])
 
     adjacency = {t['id']: sorted(adj[t['id']]) for t in tiles}
+    touch_out = {t['id']: sorted(tiles_raw[n2]['tid'] for n2 in touch[t['name']]) for t in tiles}
+    cross_touch = sum(1 for n1 in names_all for n2 in touch[n1]
+                      if n1 < n2 and tiles_raw[n1]['b'] != tiles_raw[n2]['b'])
 
     # ---- Building summaries (scaled, recentred) ----
     bsum = []
@@ -242,12 +287,14 @@ def build_block(block_id, block_name, path):
         assert max(t['indices']) < len(t['positions']) // 3
 
     tri = sum(len(t['indices'])//3 for t in tiles)
+    print(f'  {block_id}: party-wall tile contacts across buildings: {cross_touch}')
     print(f'{block_id}: {len(tiles)} tiles / {len(buildings)} buildings / {tri} tris'
           f' | terrain {terrain_out["width"]}x{terrain_out["depth"]} units'
           f' | neighbours/building: { {letter[b]: len(neigh[b]) for b in buildings} }')
 
     return {'id': block_id, 'name': block_name, 'sourceFile': os.path.basename(path),
-            'terrain': terrain_out, 'buildings': bsum, 'tiles': tiles, 'adjacency': adjacency}
+            'terrain': terrain_out, 'buildings': bsum, 'tiles': tiles,
+            'adjacency': adjacency, 'touch': touch_out}
 
 
 blocks = [build_block(bid, bname, os.path.join(SRC, fname)) for bid, bname, fname in BLOCK_FILES]

@@ -19,10 +19,12 @@ import { DEFAULT_BLOCK_ID, getBlock } from '$lib/blocks.js';
 import {
   borderingClaimants,
   conflictEligibleVoters,
+  conflictTilesOf,
   isStandingClaim,
   possibleBorderCount
 } from './standing.js';
 import { computeConfirmationOutcome, computeConflictOutcome } from './voting-rules.js';
+import { buildMatricula } from './matricula.js';
 import { SMALL_GROUP_THRESHOLD } from './config.js';
 import { broadcastToAllClients } from './live-updates.js';
 import { buildPublicSnapshot } from './snapshot.js';
@@ -68,8 +70,12 @@ function createEmptySession() {
     // Two or more means a recurring conflict, which flags the tile.
     tileConflictFailures: {},
 
+    // The registry counter: the last matrícula number opened this session.
+    // Each recognised property takes the next number in sequence.
+    matriculaSeq: 0,
+
     // The append only event log: REGISTER, CLAIM, VOTE, COMPUTE,
-    // STATE, CONTEST, EXPORT.
+    // STATE, CONTEST, MATRICULA, EXPORT.
     ledger: []
   };
 }
@@ -135,14 +141,67 @@ function appendLedgerEvent(type, data) {
 }
 
 
+// ---- Title registration: open a matrícula ----
+
+// When a claim is recognised its title is settled, so the registry opens
+// a matrícula for the property: the next sequential number, stamped with
+// the recognition date and the property's location. Idempotent — a claim
+// is only ever registered once. The matrícula is stored on the claim and
+// appended to the ledger, so the record and the registry never disagree.
+function registerMatricula(claim, registeredAt) {
+
+  if (claim.matricula) return claim.matricula;
+
+  session.matriculaSeq = session.matriculaSeq + 1;
+
+  const holder = (session.participants.find((p) => p.id === claim.claimantId) || {}).name || claim.claimantId;
+
+  const matricula = buildMatricula({
+    seq: session.matriculaSeq,
+    registeredAt: registeredAt || new Date().toISOString(),
+    block: { id: activeFavela.blockId, name: activeFavela.blockName },
+    tiles: claim.tiles,
+    tileById: activeFavela.tileById,
+    holder: holder
+  });
+
+  claim.matricula = matricula;
+
+  appendLedgerEvent('MATRICULA', {
+    claimId: claim.id,
+    number: matricula.number,
+    holder: matricula.holder,
+    units: [...claim.tiles],
+    block: matricula.location.block,
+    date: matricula.date
+  });
+
+  return matricula;
+}
+
+
 // ---- Step 1: register ----
 
 export function joinParticipant(displayName) {
 
-  const cleanName = String(displayName || '').trim().slice(0, 24);
+  const cleanName = String(displayName || '').replace(/\s+/g, ' ').trim().slice(0, 40);
 
   if (cleanName.length === 0) {
-    return { error: 'Please enter a display name.' };
+    return { error: 'Please enter your first and last name.' };
+  }
+
+  // Reconnect by name. If someone with this exact name is already in the
+  // session — a phone that dropped off the wifi, a cleared browser, a
+  // different device — they resume their SAME identity, with their claims
+  // and votes intact, instead of becoming a second person. Names are
+  // matched case-insensitively. There is no roster on the join screen, so
+  // this is the one way back in: type the name you joined with.
+  const existing = session.participants.find(
+    (p) => p.name.toLowerCase() === cleanName.toLowerCase()
+  );
+
+  if (existing) {
+    return { participant: existing, reconnected: true };
   }
 
   const participant = {
@@ -160,7 +219,7 @@ export function joinParticipant(displayName) {
 
   saveAndBroadcast();
 
-  return { participant: participant };
+  return { participant: participant, reconnected: false };
 }
 
 
@@ -192,6 +251,33 @@ export function submitClaim(participantId, tileIds) {
   }
 
   const validTileIds = new Set(activeFavela.tiles.map((tile) => tile.id));
+
+  // A property is ONE CONNECTED SPACE. Every tile of a claim must
+  // physically touch the rest of it — floors and units of one structure,
+  // or structures joined by a party wall. In an informal settlement the
+  // model cannot know where one "building" ends and the next begins, so
+  // physical contact is the only honest boundary. This is not a size cap;
+  // it only stops scattered claims — a tile here and a tile across the
+  // block cannot be one property.
+  const wanted = [...new Set(tileIds)];
+
+  if (wanted.length > 1) {
+    const inClaim = new Set(wanted);
+    const reached = new Set([wanted[0]]);
+    const queue = [wanted[0]];
+    while (queue.length > 0) {
+      const current = queue.pop();
+      for (const neighbour of (activeFavela.touch[current] || [])) {
+        if (inClaim.has(neighbour) && !reached.has(neighbour)) {
+          reached.add(neighbour);
+          queue.push(neighbour);
+        }
+      }
+    }
+    if (reached.size < wanted.length) {
+      return { error: 'A claim must be one connected space. Every tile has to touch the rest of the claim.' };
+    }
+  }
 
   for (const tileId of tileIds) {
 
@@ -274,8 +360,17 @@ function formOrJoinConflict(newClaim, overlappingClaims) {
   // claims were already in. Everything merges into one conflict.
   const involvedClaimIds = new Set([newClaim.id]);
 
+  // The DISPUTED tiles: ONLY where the claims actually overlap — never
+  // the parties' whole properties. Each side keeps its uncontested
+  // remainder, and the community judges just the contested space.
+  const disputedTiles = new Set();
+
   for (const overlapping of overlappingClaims) {
     involvedClaimIds.add(overlapping.id);
+
+    for (const tileId of newClaim.tiles) {
+      if (overlapping.tiles.includes(tileId)) disputedTiles.add(tileId);
+    }
 
     const existingConflict = session.conflicts.find(
       (conflict) => conflict.status === 'open' && conflict.claimIds.includes(overlapping.id)
@@ -283,6 +378,7 @@ function formOrJoinConflict(newClaim, overlappingClaims) {
 
     if (existingConflict) {
       existingConflict.claimIds.forEach((id) => involvedClaimIds.add(id));
+      for (const tileId of (existingConflict.tiles || [])) disputedTiles.add(tileId);
       existingConflict.status = 'merged';
     }
   }
@@ -290,6 +386,7 @@ function formOrJoinConflict(newClaim, overlappingClaims) {
   const conflict = {
     id: 'x' + (session.conflicts.length + 1),
     claimIds: [...involvedClaimIds],
+    tiles: [...disputedTiles],
     createdAt: new Date().toISOString(),
     status: 'open',
     outcome: null,
@@ -332,15 +429,21 @@ function formOrJoinConflict(newClaim, overlappingClaims) {
     return !votedOnInvolvedClaim && !votedOnMergedConflict;
   });
 
-  // Every tile of every involved claim is now in conflict.
-  const allConflictTiles = [...new Set(involvedClaims.flatMap((claim) => claim.tiles))];
-  setTileStates(allConflictTiles, 'in-conflict', 'conflict-formed', conflict.id);
+  // Only the CONTESTED tiles change state. The uncontested remainder of
+  // each property keeps its own state and stays visible as such.
+  setTileStates([...disputedTiles], 'in-conflict', 'conflict-formed', conflict.id);
+
+  // The new claim's uncontested tiles open as a normal pending claim.
+  const newClaimRemainder = newClaim.tiles.filter((tileId) => !disputedTiles.has(tileId));
+  if (newClaimRemainder.length > 0) {
+    setTileStates(newClaimRemainder, 'pending', 'claim-opened', newClaim.id);
+  }
 }
 
 
 // ---- Step 2: vote ----
 
-export function castVote(participantId, targetType, targetId, value) {
+export function castVote(participantId, targetType, targetId, value, values) {
 
   const participant = session.participants.find((p) => p.id === participantId);
 
@@ -355,6 +458,9 @@ export function castVote(participantId, targetType, targetId, value) {
   if (alreadyVoted) {
     return { error: 'You have already voted on this.' };
   }
+
+  // The complete per-tile ballot for a claim vote, filled in below.
+  let ballot = null;
 
   if (targetType === 'claim') {
 
@@ -371,8 +477,34 @@ export function castVote(participantId, targetType, targetId, value) {
       return { error: 'You do not border this claim, so you cannot vote on it.' };
     }
 
-    if (!['true', 'false', 'white'].includes(value)) {
-      return { error: 'Invalid vote value.' };
+    // A confirmation vote is PER TILE: the neighbour judges each space of
+    // the claim on its own, because their knowledge is about the specific
+    // space next to them, not the person's whole property. The ballot
+    // must cover every OPEN tile of the claim — tiles already won in a
+    // dispute are settled and are not voted again. A single value is
+    // accepted as a shorthand and applies to all open tiles.
+    const wonTiles = claim.wonTiles || [];
+    const ballotTiles = claim.tiles.filter((tileId) => !wonTiles.includes(tileId));
+
+    if (values && typeof values === 'object') {
+
+      for (const tileId of ballotTiles) {
+        if (!['true', 'false', 'white'].includes(values[tileId])) {
+          return { error: 'Vote every space of the claim: missing or invalid vote for ' + tileId + '.' };
+        }
+      }
+
+      ballot = {};
+      for (const tileId of ballotTiles) ballot[tileId] = values[tileId];
+
+    } else {
+
+      if (!['true', 'false', 'white'].includes(value)) {
+        return { error: 'Invalid vote value.' };
+      }
+
+      ballot = {};
+      for (const tileId of ballotTiles) ballot[tileId] = value;
     }
 
   } else if (targetType === 'conflict') {
@@ -384,7 +516,7 @@ export function castVote(participantId, targetType, targetId, value) {
     }
 
     const conflictClaims = session.claims.filter((c) => conflict.claimIds.includes(c.id));
-    const eligible = conflictEligibleVoters(conflictClaims, session.claims);
+    const eligible = conflictEligibleVoters(conflictTilesOf(conflict, conflictClaims), conflictClaims, session.claims);
 
     if (!eligible.has(participantId)) {
       return { error: 'You are not an eligible surrounding neighbour for this conflict.' };
@@ -404,18 +536,21 @@ export function castVote(participantId, targetType, targetId, value) {
     targetType: targetType,
     targetId: targetId,
     voterId: participantId,
-    value: value,
+    // A conflict vote is one value; a claim vote is a per-tile ballot.
+    value: ballot ? null : value,
+    values: ballot,
     at: new Date().toISOString()
   });
 
-  // The VOTE event stores the value for computation and for the session
-  // report only. No screen ever shows this value next to a voter: the
-  // observer ledger and all live views show tallies and outcomes only.
+  // The VOTE event stores the values for computation and for the session
+  // report only. No screen ever shows these next to a voter: the observer
+  // ledger and all live views show tallies and outcomes only.
   appendLedgerEvent('VOTE', {
     targetType: targetType,
     targetId: targetId,
     voterId: participantId,
-    value: value
+    value: ballot ? null : value,
+    values: ballot
   });
 
   checkAllClosures();
@@ -448,7 +583,7 @@ function checkAllClosures() {
       if (conflict.status !== 'open') continue;
 
       const conflictClaims = session.claims.filter((c) => conflict.claimIds.includes(c.id));
-      const eligible = conflictEligibleVoters(conflictClaims, session.claims);
+      const eligible = conflictEligibleVoters(conflictTilesOf(conflict, conflictClaims), conflictClaims, session.claims);
 
       if (eligible.size === 0) continue; // nobody has standing yet, stays open
 
@@ -487,28 +622,91 @@ function checkAllClosures() {
 }
 
 
-// Close a single claim vote, K equals one. Spec step 3.1.
+// Close a single claim vote, K equals one. Spec step 3.1, refined:
+// the neighbours judged each TILE of the claim on its own, so the
+// outcome is computed per tile and the claim can be recognised in part —
+// the confirmed spaces stay with the claimant, the refused ones are
+// released for someone else to claim.
 function closeConfirmationVote(claim, eligibleVoterIds) {
 
   // Count only votes from people who hold standing right now,
-  // so that T + F + W = N holds exactly at closure.
+  // so that T + F + W = N holds exactly at closure, tile by tile.
   const countedVotes = session.votes.filter((vote) =>
     vote.targetType === 'claim'
     && vote.targetId === claim.id
     && eligibleVoterIds.has(vote.voterId)
   );
 
-  const trueVotes = countedVotes.filter((vote) => vote.value === 'true').length;
-  const falseVotes = countedVotes.filter((vote) => vote.value === 'false').length;
-  const whiteVotes = countedVotes.filter((vote) => vote.value === 'white').length;
-
   const bordering = eligibleVoterIds.size;              // N(c)
   const possibleBorder = claim.possibleBorderTiles;     // P(c)
 
-  const { outcome, contested } = computeConfirmationOutcome(trueVotes, falseVotes);
+  // The vote covers the OPEN tiles only: tiles this claim already won in
+  // a dispute are settled and simply join the recognised set below.
+  const wonTiles = claim.wonTiles || [];
+  const ballotTiles = claim.tiles.filter((tileId) => !wonTiles.includes(tileId));
 
-  // Strength: confirmations over bordering claimants, sigma = T / N.
-  const strength = trueVotes / bordering;
+  // Per-tile tallies from each voter's ballot. Older records carry one
+  // uniform value; they count for every tile.
+  const perTile = {};
+  for (const tileId of ballotTiles) perTile[tileId] = { true: 0, false: 0, white: 0 };
+
+  for (const vote of countedVotes) {
+    for (const tileId of ballotTiles) {
+      const chosen = vote.values ? vote.values[tileId] : vote.value;
+      if (perTile[tileId][chosen] !== undefined) perTile[tileId][chosen] += 1;
+    }
+  }
+
+  // Each tile gets its own outcome from the same decision rule.
+  const recognisedTiles = [];
+  const releasedTiles = [];
+  const tieTiles = [];
+  const noKnowledgeTiles = [];
+  let confirmationsTotal = 0;
+
+  for (const tileId of ballotTiles) {
+    const t = perTile[tileId];
+    const tileResult = computeConfirmationOutcome(t.true, t.false);
+    t.outcome = tileResult.outcome;
+    t.strength = bordering > 0 ? t.true / bordering : null;
+    confirmationsTotal += t.true;
+
+    if (tileResult.outcome === 'recognised') recognisedTiles.push(tileId);
+    else if (tileResult.outcome === 'refuted') releasedTiles.push(tileId);
+    else if (tileResult.outcome === 'tie') tieTiles.push(tileId);
+    else noKnowledgeTiles.push(tileId);
+  }
+
+  // Tiles won in a dispute are already the community's decision.
+  for (const tileId of wonTiles) {
+    perTile[tileId] = { true: null, false: null, white: null, outcome: 'won-in-dispute', strength: null };
+  }
+
+  // The claim's outcome summarises its tiles: recognised if ANY space was
+  // confirmed (or already won in a dispute); otherwise the strongest
+  // remaining signal.
+  const keptTiles = [...recognisedTiles, ...wonTiles];
+
+  const outcome = keptTiles.length > 0 ? 'recognised'
+    : tieTiles.length > 0 ? 'tie'
+    : releasedTiles.length > 0 ? 'refuted'
+    : 'no-knowledge';
+
+  const anyDenial = ballotTiles.some((tileId) => perTile[tileId].false > 0);
+  const contested = outcome === 'recognised' && (anyDenial || claim.contested === true);
+
+  const aggregate = { true: 0, false: 0, white: 0 };
+  for (const tileId of ballotTiles) {
+    aggregate.true += perTile[tileId].true;
+    aggregate.false += perTile[tileId].false;
+    aggregate.white += perTile[tileId].white;
+  }
+
+  // Strength: mean confirmation share across the balloted tiles,
+  // sigma = average of T(tile) / N.
+  const strength = bordering > 0 && ballotTiles.length > 0
+    ? confirmationsTotal / (ballotTiles.length * bordering)
+    : null;
 
   // Scrutiny: bordering claimants over possible border tiles, rho = N / P.
   const scrutiny = possibleBorder > 0 ? bordering / possibleBorder : null;
@@ -519,17 +717,25 @@ function closeConfirmationVote(claim, eligibleVoterIds) {
   claim.status = outcome;
   claim.outcome = outcome;
   claim.contested = contested;
-  claim.tallies = { true: trueVotes, false: falseVotes, white: whiteVotes };
+  claim.tallies = { ...aggregate, perTile: perTile };
   claim.strength = strength;
   claim.scrutiny = scrutiny;
   claim.borderingClaimantCount = bordering;
   claim.closedAt = closedAt;
   claim.lastChangeAt = closedAt;
 
+  // The claim keeps the spaces the neighbours confirmed; the record keeps
+  // what was originally asked for.
+  claim.tilesClaimed = [...claim.tiles];
+
   appendLedgerEvent('COMPUTE', {
     targetType: 'claim',
     claimId: claim.id,
     tallies: claim.tallies,
+    recognisedTiles: recognisedTiles,
+    releasedTiles: releasedTiles,
+    tieTiles: tieTiles,
+    noKnowledgeTiles: noKnowledgeTiles,
     borderingClaimants: bordering,
     possibleBorderTiles: possibleBorder,
     outcome: outcome,
@@ -540,23 +746,38 @@ function closeConfirmationVote(claim, eligibleVoterIds) {
     smallGroupFlag: countedVotes.length < SMALL_GROUP_THRESHOLD
   });
 
-  // Step 4: the outcome drives the tile state transition.
-  if (outcome === 'recognised') {
-    setTileStates(claim.tiles, 'recognised', 'claim-recognised', claim.id);
-  } else if (outcome === 'refuted') {
-    setTileStates(claim.tiles, 'reclaimable', 'claim-refuted', claim.id);
-  } else if (outcome === 'tie') {
-    registerConflictFailure(claim.tiles);
-    setTileStatesWithRecurrenceCheck(claim.tiles, 'claim-tie', claim.id);
-  } else if (outcome === 'no-knowledge') {
+  // Step 4: each group of tiles takes its own transition. The claim keeps
+  // the confirmed tiles plus anything it already won in a dispute.
+  if (keptTiles.length > 0) {
+    claim.tiles = keptTiles;
+    registerMatricula(claim, closedAt);
+    if (recognisedTiles.length > 0) {
+      setTileStates(recognisedTiles, 'recognised', 'claim-recognised', claim.id);
+    }
+  }
+  if (releasedTiles.length > 0) {
+    setTileStates(releasedTiles, 'reclaimable', 'claim-refuted', claim.id);
+  }
+  if (tieTiles.length > 0) {
+    registerConflictFailure(tieTiles);
+    setTileStatesWithRecurrenceCheck(tieTiles, 'claim-tie', claim.id);
+  }
+  if (noKnowledgeTiles.length > 0) {
     // Nobody had knowledge: flagged for resolution outside the system.
-    setTileStates(claim.tiles, 'flagged', 'no-community-knowledge', claim.id);
+    setTileStates(noKnowledgeTiles, 'flagged', 'no-community-knowledge', claim.id);
   }
 }
 
 
-// Close a conflict vote, K of two or more. Spec step 3.2.
+// Close a conflict vote, K of two or more. Spec step 3.2, refined: the
+// dispute covers ONLY the contested tiles. The vote assigns those tiles —
+// to one party, or to nobody. Each party's uncontested remainder simply
+// returns to its own confirmation vote; a party left with nothing is
+// refuted.
 function closeConflict(conflict, conflictClaims, eligibleVoterIds) {
+
+  const disputedTiles = conflictTilesOf(conflict, conflictClaims);
+  const disputedSet = new Set(disputedTiles);
 
   const countedVotes = session.votes.filter((vote) =>
     vote.targetType === 'conflict'
@@ -610,29 +831,60 @@ function closeConflict(conflict, conflictClaims, eligibleVoterIds) {
     claim.tallies = { votesFor: votesPerClaim[claim.id], allUntrue: allUntrueVotes, white: whiteVotes };
     claim.borderingClaimantCount = ownBordering;
     claim.scrutiny = ownScrutiny;
-    claim.closedAt = closedAt;
     claim.lastChangeAt = closedAt;
 
+    let entryOutcome;
+
     if (isWinner) {
-      // Winner strength: sigma = v(1) / N*, spec 3.2.
-      claim.status = 'recognised';
-      claim.outcome = 'recognised';
+      // The winner takes the DISPUTED tiles. They are settled by the
+      // dispute itself; the rest of the winner's property continues to
+      // its own confirmation vote.
+      claim.wonTiles = [...new Set([...(claim.wonTiles || []), ...disputedTiles])];
       claim.contested = true; // it was disputed, and that stays visible
-      claim.strength = surroundingVoters > 0 ? votesPerClaim[claim.id] / surroundingVoters : null;
-    } else if (result.outcome === 'winner' || result.outcome === 'all-refuted') {
-      claim.status = 'refuted';
-      claim.outcome = 'refuted';
-      claim.strength = null;
+      claim.conflictId = null;
+
+      const remainder = claim.tiles.filter((tileId) => !claim.wonTiles.includes(tileId));
+
+      if (remainder.length === 0) {
+        // Nothing left to confirm: the whole property was the dispute.
+        claim.status = 'recognised';
+        claim.outcome = 'recognised';
+        claim.strength = surroundingVoters > 0 ? votesPerClaim[claim.id] / surroundingVoters : null;
+        claim.closedAt = closedAt;
+        claim.tilesClaimed = claim.tilesClaimed || [...claim.tiles];
+        registerMatricula(claim, closedAt);
+        entryOutcome = 'recognised';
+      } else {
+        claim.status = 'pending';
+        claim.outcome = null;
+        entryOutcome = 'won-dispute, confirmation continues';
+      }
+
     } else {
-      claim.status = 'unresolved';
-      claim.outcome = 'unresolved';
-      claim.strength = null;
+      // A losing party gives up the disputed tiles but KEEPS its
+      // uncontested remainder, which returns to a normal confirmation
+      // vote. Only a claim reduced to nothing is refuted outright.
+      claim.tiles = claim.tiles.filter((tileId) => !disputedSet.has(tileId));
+      claim.conflictId = null;
+
+      if (claim.tiles.length === 0) {
+        claim.status = 'refuted';
+        claim.outcome = 'refuted';
+        claim.strength = null;
+        claim.closedAt = closedAt;
+        entryOutcome = 'refuted';
+      } else {
+        claim.status = 'pending';
+        claim.outcome = null;
+        claim.strength = null;
+        entryOutcome = 'lost the disputed tiles, confirmation continues';
+      }
     }
 
     perClaimRecords.push({
       claimId: claim.id,
       votesFor: votesPerClaim[claim.id],
-      outcome: claim.outcome,
+      outcome: entryOutcome,
       strength: claim.strength,
       scrutiny: ownScrutiny,
       borderingClaimants: ownBordering,
@@ -648,6 +900,7 @@ function closeConflict(conflict, conflictClaims, eligibleVoterIds) {
     targetType: 'conflict',
     conflictId: conflict.id,
     claimIds: conflict.claimIds,
+    tiles: disputedTiles,
     votesPerClaim: votesPerClaim,
     allUntrueVotes: allUntrueVotes,
     whiteVotes: whiteVotes,
@@ -659,33 +912,22 @@ function closeConflict(conflict, conflictClaims, eligibleVoterIds) {
     smallGroupFlag: countedVotes.length < SMALL_GROUP_THRESHOLD
   });
 
-  // Step 4: tile transitions.
+  // Step 4: tile transitions — for the DISPUTED tiles only. The parties'
+  // remainders keep their own pending state untouched.
   if (result.outcome === 'winner') {
 
-    const winner = conflictClaims.find((claim) => claim.id === result.winnerClaimId);
-    const winnerTiles = new Set(winner.tiles);
-
-    setTileStates(winner.tiles, 'recognised', 'conflict-winner', conflict.id);
-
-    // Losing tiles that the winner does not hold return to claimable.
-    const losingTiles = conflictClaims
-      .filter((claim) => claim.id !== winner.id)
-      .flatMap((claim) => claim.tiles)
-      .filter((tileId) => !winnerTiles.has(tileId));
-
-    setTileStates([...new Set(losingTiles)], 'reclaimable', 'conflict-loser', conflict.id);
+    setTileStates(disputedTiles, 'recognised', 'conflict-winner', conflict.id);
 
   } else {
 
-    // All refuted, tie, or no support: every tile returns to claimable.
-    const allTiles = [...new Set(conflictClaims.flatMap((claim) => claim.tiles))];
-
+    // All refuted, tie, or no support: the disputed tiles return to
+    // claimable. Nobody's remainder is touched.
     if (result.outcome !== 'all-refuted') {
       // Ties and unresolved conflicts count toward recurrence.
-      registerConflictFailure(allTiles);
+      registerConflictFailure(disputedTiles);
     }
 
-    setTileStatesWithRecurrenceCheck(allTiles, 'conflict-' + result.outcome, conflict.id);
+    setTileStatesWithRecurrenceCheck(disputedTiles, 'conflict-' + result.outcome, conflict.id);
   }
 }
 

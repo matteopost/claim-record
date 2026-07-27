@@ -17,6 +17,9 @@ export const activeFavela = {
   buildings: [],
   tiles: [],
   adjacency: {},
+  // Which tiles PHYSICALLY touch (shared cut plane, or a party wall).
+  // Used for claim contiguity; the social adjacency above is for standing.
+  touch: {},
   tileById: {}
 };
 
@@ -32,6 +35,7 @@ export function setActiveBlock(blockId) {
   activeFavela.buildings = block.buildings;
   activeFavela.tiles = block.tiles;
   activeFavela.adjacency = block.adjacency;
+  activeFavela.touch = block.touch || {};
   activeFavela.tileById = Object.fromEntries(block.tiles.map((tile) => [tile.id, tile]));
 
   return block;

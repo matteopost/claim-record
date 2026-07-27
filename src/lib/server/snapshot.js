@@ -10,24 +10,38 @@
 // needs to show "you have voted" and the closure rule itself depends on
 // who has voted. Participation is treated as visible, content as private.
 
-import { borderingClaimants, conflictEligibleVoters } from './standing.js';
+import { borderingClaimants, conflictEligibleVoters, conflictTilesOf } from './standing.js';
 import { SIGMA_MIN, RHO_MIN, SMALL_GROUP_THRESHOLD } from './config.js';
 import { participantColorForIndex } from '$lib/colors.js';
 import { activeFavela } from './active-block.js';
+import { isOnline } from './presence.js';
 
 
 export function buildPublicSnapshot(session) {
 
   // Live tallies per open target, counts only, no voter identity.
-  function talliesForClaim(claimId) {
+  // Claim ballots are per tile, so the tallies carry a per-tile breakdown
+  // plus the aggregate sums every panel can show at a glance.
+  function talliesForClaim(claim) {
 
-    const votes = session.votes.filter((v) => v.targetType === 'claim' && v.targetId === claimId);
+    const votes = session.votes.filter((v) => v.targetType === 'claim' && v.targetId === claim.id);
 
-    return {
-      true: votes.filter((v) => v.value === 'true').length,
-      false: votes.filter((v) => v.value === 'false').length,
-      white: votes.filter((v) => v.value === 'white').length
-    };
+    const perTile = {};
+    for (const tileId of claim.tiles) perTile[tileId] = { true: 0, false: 0, white: 0 };
+
+    const aggregate = { true: 0, false: 0, white: 0 };
+
+    for (const vote of votes) {
+      for (const tileId of claim.tiles) {
+        const chosen = vote.values ? vote.values[tileId] : vote.value;
+        if (perTile[tileId][chosen] !== undefined) {
+          perTile[tileId][chosen] += 1;
+          aggregate[chosen] += 1;
+        }
+      }
+    }
+
+    return { ...aggregate, perTile: perTile };
   }
 
   function talliesForConflict(conflict) {
@@ -85,7 +99,7 @@ export function buildPublicSnapshot(session) {
     if (conflict.status !== 'open') continue;
 
     const conflictClaims = session.claims.filter((c) => conflict.claimIds.includes(c.id));
-    const eligible = conflictEligibleVoters(conflictClaims, session.claims);
+    const eligible = conflictEligibleVoters(conflictTilesOf(conflict, conflictClaims), conflictClaims, session.claims);
 
     for (const voterId of eligible) {
 
@@ -135,7 +149,9 @@ export function buildPublicSnapshot(session) {
       joinedAt: participant.joinedAt,
       // The identity colour, assigned by join order, used on the observer map.
       color: participantColorForIndex(index),
-      claimsMade: session.claims.filter((c) => c.claimantId === participant.id).length
+      claimsMade: session.claims.filter((c) => c.claimantId === participant.id).length,
+      // Whether this person's phone has polled in the last few seconds.
+      online: isOnline(participant.id)
     })),
 
     tileStates: session.tileStates,
@@ -145,6 +161,12 @@ export function buildPublicSnapshot(session) {
       claimantId: claim.claimantId,
       claimantName: (session.participants.find((p) => p.id === claim.claimantId) || {}).name,
       tiles: claim.tiles,
+      // What was originally asked for, when a closure kept only part of it.
+      tilesClaimed: claim.tilesClaimed || claim.tiles,
+      // Tiles already won in a dispute (settled, not balloted again), and
+      // the tiles a neighbour's confirmation ballot must cover.
+      wonTiles: claim.wonTiles || [],
+      ballotTiles: claim.tiles.filter((t) => !(claim.wonTiles || []).includes(t)),
       status: claim.status,
       outcome: claim.outcome,
       contested: claim.contested,
@@ -160,20 +182,24 @@ export function buildPublicSnapshot(session) {
         : claim.borderingClaimantCount,
       possibleBorderTiles: claim.possibleBorderTiles,
       finalTallies: claim.tallies,
-      liveTallies: claim.status === 'pending' ? talliesForClaim(claim.id) : null,
-      votesCast: session.votes.filter((v) => v.targetType === 'claim' && v.targetId === claim.id).length
+      liveTallies: claim.status === 'pending' ? talliesForClaim(claim) : null,
+      votesCast: session.votes.filter((v) => v.targetType === 'claim' && v.targetId === claim.id).length,
+      // The property's registration number, once its title is recognised.
+      matricula: claim.matricula || null
     })),
 
     conflicts: session.conflicts.map((conflict) => {
 
       const conflictClaims = session.claims.filter((c) => conflict.claimIds.includes(c.id));
       const eligible = conflict.status === 'open'
-        ? conflictEligibleVoters(conflictClaims, session.claims)
+        ? conflictEligibleVoters(conflictTilesOf(conflict, conflictClaims), conflictClaims, session.claims)
         : new Set();
 
       return {
         id: conflict.id,
         claimIds: conflict.claimIds,
+        // The DISPUTED tiles only — the overlap, never whole properties.
+        tiles: conflictTilesOf(conflict, conflictClaims),
         status: conflict.status,
         outcome: conflict.outcome,
         winnerClaimId: conflict.winnerClaimId,
