@@ -55,6 +55,13 @@ development, `npm run dev` runs the same app with hot reload on port 5173.
    participants, live tallies, the record table, and the running ledger.
    Its only controls are **Reset session** and the **exports**.
 
+The 3D viewer also offers **Aerial** and **Terrain** reference modes and a
+north compass. These use official IPP/PCRJ imagery and elevation data. The
+current Blender model has no embedded coordinates or north axis, so its
+placement over the supplied map pin remains explicitly provisional. See
+`docs/GEOREFERENCE.md` for the measured extent, sources, and the control
+points needed to finish the alignment.
+
 ## End of session
 
 From the observer header, download:

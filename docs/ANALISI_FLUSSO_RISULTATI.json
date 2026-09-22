@@ -1,0 +1,103 @@
+{
+  "base": "http://127.0.0.1:43871",
+  "work": "/var/folders/6s/2mgpqpvs6xg0y1fp562wcyzh0000gn/T/claim-flow-audit-yHINxU",
+  "originalSessionUnchanged": true,
+  "results": [
+    {
+      "scenario": "01-multiple-clients-clean",
+      "clients": 6,
+      "concurrentSuccessfulVotes": 5,
+      "duplicateRejected": true,
+      "selfVoteRejected": true,
+      "recognisedClaims": 6
+    },
+    {
+      "scenario": "02-contestation",
+      "status": 400,
+      "error": "Tile A1 is already recognised and cannot be claimed.",
+      "contestationEvents": 0
+    },
+    {
+      "scenario": "03-conflict",
+      "winner": "c1",
+      "votes": "2-1",
+      "partiesExcluded": true,
+      "strength": 0.6666666666666666,
+      "openConflictReportedCount": 0
+    },
+    {
+      "scenario": "04-confirmation-tie",
+      "outcome": "tie",
+      "tileState": "reclaimable"
+    },
+    {
+      "scenario": "05-repeated-tie",
+      "outcome": "tie",
+      "tileState": "flagged"
+    },
+    {
+      "scenario": "06-conflict-tie",
+      "conflictOutcome": "unresolved",
+      "claimOutcomes": [
+        "refuted",
+        "refuted"
+      ],
+      "tileState": "reclaimable"
+    },
+    {
+      "scenario": "07-all-white-confirmation",
+      "outcome": "no-knowledge",
+      "flaggedTiles": 3,
+      "reportedWhiteVoteShare": 3
+    },
+    {
+      "scenario": "08-all-white-conflict",
+      "outcome": "unresolved-no-support",
+      "tileState": "reclaimable"
+    },
+    {
+      "scenario": "09-restart",
+      "restarts": 2,
+      "pendingVotePreserved": true,
+      "recognitionPreserved": true,
+      "matriculaPreserved": true,
+      "reconnectedIdentity": true,
+      "duplicateRejected": true
+    },
+    {
+      "scenario": "10-exports",
+      "json": true,
+      "csv": true,
+      "text": true,
+      "rawLog": true,
+      "localNarrative": true,
+      "sequentialLedger": true,
+      "rawLogContainsVoterAndChoice": true,
+      "rawLogHasBlockId": false
+    }
+  ],
+  "browserChecks": {
+    "observerLoaded": true,
+    "participantReconnected": true,
+    "recognitionAndMatriculaVisible": true,
+    "voteSubmitted": true,
+    "remainingRequestsChangedFrom": 2,
+    "remainingRequestsChangedTo": 1,
+    "zipDownloaded": true,
+    "htmlOpened": true,
+    "embeddedValidPngCount": 27,
+    "imageDimensions": [
+      1000,
+      680
+    ],
+    "zipContainsRawLog": false,
+    "reportedTilesSettledInOneRound": 3,
+    "actuallyRecognisedTiles": 1
+  },
+  "limits": [
+    "Six simulated HTTP identities, not six physical phones",
+    "One browser participant tested",
+    "Ordinary SIGTERM restart, not interruption during disk write",
+    "Local narrative only"
+  ]
+}

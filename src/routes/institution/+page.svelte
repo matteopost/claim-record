@@ -102,7 +102,7 @@
       <div class="rounded-none overflow-hidden h-[420px] bg-off-white">
         {#key snapshot.block.id}
           <FavelaScene tiles={blockGeom.tiles} terrain={blockGeom.terrain}
-            tileStates={snapshot.tileStates} />
+            blockId={snapshot.block.id} tileStates={snapshot.tileStates} />
         {/key}
       </div>
     </div>

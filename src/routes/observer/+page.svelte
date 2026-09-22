@@ -520,6 +520,7 @@
           <FavelaScene
             tiles={blockGeom.tiles}
             terrain={blockGeom.terrain}
+            blockId={snapshot.block.id}
             tileStates={snapshot.tileStates}
             colorMode="claimant"
             tileOwner={tileOwner}

@@ -494,6 +494,7 @@
           <FavelaScene
             tiles={blockGeom.tiles}
             terrain={blockGeom.terrain}
+            blockId={snapshot.block.id}
             labelTiles={labelTiles}
             tileStates={snapshot.tileStates}
             selectedTiles={composing ? selectedTiles : []}

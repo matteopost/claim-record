@@ -7,6 +7,7 @@
   "scripts": {
     "dev": "vite dev --host",
     "build": "vite build",
+    "geo:refresh": "node scripts/fetch_geospatial_reference.mjs",
     "start": "vite build && node scripts/start.js"
   },
   "dependencies": {
